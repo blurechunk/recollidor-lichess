@@ -1,0 +1,78 @@
+# Recol·lector de retransmissions de Lichess → base de dades (Cloudflare D1) d'una eina de preparació de partides d'un
+# club d'escacs. Fonts: arxius mensuals oficials (database.lichess.org) i retransmissions de la comunitat jugades a
+# Espanya, CC BY-SA 4.0. Una crida cada vegada, amb ritme i pressupost per tipus de crida (recollidor/lichess-client.mjs).
+# Al registre només hi van xifres. Secrets: CF_API_TOKEN, CF_COMPTE, CF_D1 (Cloudflare D1) i LICHESS_TOKEN.
+# El llança un cron extern (workflow_dispatch): «escriu» dues nits per setmana i «batec» (curt, només les rondes acabades
+# des de l'últim batec) unes quantes vegades al dia. El cron d'aquí és de reserva (només la nit).
+# Aquest repo és una còpia: el codi es manté en un altre lloc i s'hi publica tal qual (no s'accepten canvis aquí).
+name: Recollidor Lichess
+on:
+  schedule:
+    - cron: "17 1 * * 0,3"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "prova (no escriu partides), escriu, batec o token"
+        default: prova
+        type: choice
+        options: [prova, escriu, batec, token]
+      saltar:
+        description: "«forats», «comunitat», «cataleg» (no es fan) i/o «fide» (sense crides; els resultats desats es fan servir)"
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: recollidor-lichess
+  cancel-in-progress: false
+jobs:
+  lichess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      MODE: ${{ github.event_name == 'schedule' && 'escriu' || inputs.mode }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CF_COMPTE: ${{ secrets.CF_COMPTE }}
+      CF_D1: ${{ secrets.CF_D1 }}
+      LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      # Arxius ja baixats (~800 MB) i memòria del recol·lector (catàleg, cursors, PGN de la comunitat i dels forats)
+      - uses: actions/cache/restore@v4
+        if: env.MODE != 'token' && env.MODE != 'batec'
+        with:
+          path: |
+            /tmp/lichess-arxius
+            /tmp/lichess-comunitat
+          key: lichess-arxius-${{ github.run_id }}
+          restore-keys: lichess-arxius-
+      - name: Comprova els tokens
+        run: node recollidor/verifica-token.mjs
+      # Primera execució en aquest repo: la memòria del repo anterior, si l'hi han deixat a la D1
+      - if: env.MODE != 'token' && env.MODE != 'batec'
+        run: node recollidor/traspas.mjs recupera
+      # Batec: sense arxius ni memòria de GitHub (l'estat és a la D1)
+      - if: env.MODE == 'batec'
+        run: node recollidor/batec.mjs
+        timeout-minutes: 20
+      - if: env.MODE != 'token' && env.MODE != 'batec'
+        run: node --max-old-space-size=6144 recollidor/lichess.mjs
+        env:
+          FORATS: ${{ contains(inputs.saltar, 'forats') && '0' || '' }}
+          COMUNITAT: ${{ contains(inputs.saltar, 'comunitat') && '0' || '' }}
+          CATALEG: ${{ contains(inputs.saltar, 'cataleg') && '0' || '' }}
+          FIDE: ${{ contains(inputs.saltar, 'fide') && '0' || '' }}
+      # Un cop recuperada (i abans de desar la memòria, perquè la marca del traspàs no s'hi quedi), els trossos del traspàs
+      # ja no calen a la D1
+      - if: success() && env.MODE == 'escriu'
+        run: node recollidor/traspas.mjs esborra
+      # Es desa encara que el recol·lector falli (si no, la vegada següent ho tornaria a baixar tot)
+      - uses: actions/cache/save@v4
+        if: always() && env.MODE != 'token' && env.MODE != 'batec'
+        with:
+          path: |
+            /tmp/lichess-arxius
+            /tmp/lichess-comunitat
+          key: lichess-arxius-${{ github.run_id }}
