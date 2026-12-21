@@ -106,3 +106,15 @@ export function cridesVersions(jugadors, v, { per = 400 } = {}) {
 
 // Quantes partides es poden esborrar en una execució sense sospitar que una font ha fallat
 export function esborratsPermesos(total) { return Math.max(200, Math.floor(total * 0.02)); }
+
+// v63: cobertura de les plantilles del club. plantilles = [{t, nom, pl:[[fide, nom, club, cat, rival, elo]]}];
+// amb = Set de números FIDE amb partides a la base (jv.n > 0). Torna totals, % i detall per torneig.
+export function cobertura(plantilles, amb) {
+  const detall = plantilles.map(x => {
+    const te = y => y[0] && amb.has(String(y[0])), rv = x.pl.filter(y => y[4]);
+    return { t: x.t, nom: x.nom, jugadors: x.pl.length, ambFide: x.pl.filter(y => y[0]).length, ambPartides: x.pl.filter(te).length, rivals: rv.length, rivalsAmbPartides: rv.filter(te).length };
+  });
+  const tot = { jugadors: 0, ambFide: 0, ambPartides: 0, rivals: 0, rivalsAmbPartides: 0 };
+  for (const x of detall) for (const k in tot) tot[k] += x[k];
+  return { tornejos: detall.length, ...tot, pct: tot.jugadors ? Math.round(1000 * tot.ambPartides / tot.jugadors) / 10 : 0, detall };
+}

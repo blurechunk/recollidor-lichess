@@ -17,6 +17,7 @@ import { escriuC2Batec } from "./c2.mjs";
 export const TEMPS_BATEC = 10 * 60e3;   // com a molt (la resta, al batec següent)
 export const MAX_RONDES = 150;          // rondes per batec
 export const MAX_FITXES = 60;           // fitxes de tornejos (rondes de la comunitat i actius sense rondes)
+export const DIES_CLUB = 21;            // v63: tornejos del club (taula «ac») apuntats els últims N dies
 
 const dia = ms => new Date(ms).toISOString().slice(0, 10);
 
@@ -40,6 +41,14 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
     const r = await db.query("SELECT id FROM bc WHERE tier = 0 AND esp = 1 AND dl >= ? AND d <= ?", [dia(ara - DIES_BATEC * 864e5), dia(ara)]);
     for (const { id } of r.results || []) if (!tours.has(id)) { tours.set(id, { id, tier: 0, esp: true, rounds: [] }); sense.add(id); }
   } catch (e) { log("batec: no s'ha pogut llegir el catàleg (" + String(e.message || e).slice(0, 120) + ")"); }
+  try {   // v63: retransmissions dels tornejos que han carregat els entrenadors (taula «ac»), encara que no tinguin senyal d'Espanya
+    const r = await db.query("SELECT li FROM ac WHERE ts > ?", [Math.floor(ara / 1000) - DIES_CLUB * 86400]);
+    for (const x of r.results || []) for (const id of JSON.parse(x.li || "[]")) {
+      if (!/^[A-Za-z0-9]{8}$/.test(id)) continue;
+      st.delClub = (st.delClub || 0) + 1;
+      if (tours.has(id)) tours.get(id).esp = true; else { tours.set(id, { id, tier: 0, esp: true, rounds: [] }); sense.add(id); }
+    }
+  } catch (e) { if (!/no such table/i.test(String(e.message || e))) log("batec: no s'han pogut llegir els tornejos del club (" + String(e.message || e).slice(0, 120) + ")"); }
   for (const id of sense) {
     if (st.fitxes >= MAX_FITXES || Date.now() - t0 > temps / 3) break;
     const j = await li.json(`https://lichess.org/api/broadcast/${id}`);

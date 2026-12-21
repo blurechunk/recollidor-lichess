@@ -22,6 +22,7 @@ import { filaCataleg } from "./comunitat-lib.mjs";
 import { nouAplegaTornejos, completaCataleg, desaTours } from "./cataleg-arxiu.mjs";
 import { d1 } from "./d1.mjs";
 import { preparaC2, provaMulti, llegeixEstatC2, nouRegistreC2, escriuC2 } from "./c2.mjs";
+import { cobertura } from "./c2-lib.mjs";
 
 const MODE = process.env.MODE === "escriu" ? "escriu" : "prova";
 const NOMES = !process.env.NOMES ? null : new Set(process.env.NOMES.split(/[ ,]+/).map(fideDe).filter(Boolean));
@@ -204,7 +205,23 @@ const nousEsp = new Set(), perFideIds = new Set();
   informe.fide = { ...r.resum, ...sf };
   log(`fide: ${sf.trobats} noms trobats a la llista de FIDE, ${sf.homonims} amb homònims, ${sf.senseCap} sense cap jugador, ${sf.perBuscar} per buscar (execucions següents)`);
 }
-const esPob = f => poblacio.has(f) || nousEsp.has(f);
+// 2c. v63 (21 des.): plantilles dels tornejos que carreguen els entrenadors (taula «ac» de la D1, worker-7). Els seus
+// números FIDE entren al cens i els seus noms (tal com surten a Chess-results) ajuden l'assignació pel nom.
+const delClub = new Set(), plantilles = [];
+if (db && process.env.CLUB !== "0") {
+  try {
+    const r = await db.query("SELECT t, nom, pl FROM ac WHERE ts > ?", [Math.floor(Date.now() / 1000) - 365 * 86400]);
+    let afegits = 0;
+    for (const x of r.results || []) {
+      const pl = JSON.parse(x.pl || "[]");
+      plantilles.push({ t: x.t, nom: x.nom, pl });
+      for (const [f, n, , , , elo] of pl) if (f) { delClub.add(f); if (n && noms.afegeixFide(n, { id: f, elo: +elo || 0 })) afegits++; }
+    }
+    informe.club = { tornejos: plantilles.length, jugadors: plantilles.reduce((s, x) => s + x.pl.length, 0), ambFide: delClub.size, nomsNous: afegits };
+    log(`club: ${plantilles.length} tornejos apuntats, ${delClub.size} jugadors amb número FIDE (${afegits} noms nous per a l'assignació)`);
+  } catch (e) { if (!/no such table/i.test(String(e.message || e))) log("club: no s'han pogut llegir les plantilles (" + String(e.message || e).slice(0, 160) + ")"); }
+}
+const esPob = f => poblacio.has(f) || nousEsp.has(f) || delClub.has(f);
 
 // 3a. Fase C2 (21 des.): cada partida un sol cop a la D1 (taules pt/jp/jv; c2.mjs). Totes les partides de totes les
 // rondes, no només les del cens. Aquí es llegeix què hi ha a la D1; la segona passada hi compara cada partida.
@@ -319,6 +336,20 @@ if (db) {
       } catch (e) { informe.c2.errorEscriu = String(e.message || e).slice(0, 300); log("C2: error en escriure: " + informe.c2.errorEscriu); }
     }
   }
+  // v63: cobertura de les plantilles del club (quants jugadors tenen partides a la base). Detall a la D1, al registre només xifres.
+  if (plantilles.length && informe.c2 && !informe.c2.error) {
+    try {
+      const ids = [...delClub], amb = new Set();
+      for (let i = 0; i < ids.length; i += 90) {
+        const tros = ids.slice(i, i + 90);
+        const r = await db.query("SELECT j FROM jv WHERE n > 0 AND j IN (" + tros.map(() => "?").join(",") + ")", tros);
+        for (const x of r.results || []) amb.add(String(x.j));
+      }
+      informe.cobertura = cobertura(plantilles, amb);
+      const cb = informe.cobertura;
+      log(`cobertura: ${cb.ambPartides} de ${cb.jugadors} jugadors de les plantilles amb partides a la base (${cb.pct} %); ${cb.ambFide} amb número FIDE; rivals: ${cb.rivalsAmbPartides} de ${cb.rivals}`);
+    } catch (e) { log("cobertura: " + String(e.message || e).slice(0, 160)); }
+  }
   // Catàleg de retransmissions (taula «bc»): només les que han canviat des de l'última escriptura
   if (toursCataleg) {
     const fCat = "/tmp/lichess-comunitat/cataleg-d1.json";
@@ -367,7 +398,7 @@ function resumPublic(inf) {
     perNom: inf.perNom, perNomElo: inf.perNomElo, perFide: inf.perFide, deComunitat: inf.deComunitat, senseJugades: inf.senseJugades, repetides: inf.repetides,
     passada1b: sense(inf.passada1b, "candidatsTop"), fide: sense(inf.fide, "mostra"), comunitat: sense(inf.comunitat, "perCreador"),
     forats: inf.forats && sense(inf.forats, "fallats"), mesEnCurs: inf.mesEnCurs, catalegComplet: inf.catalegComplet, catalegD1: inf.catalegD1,
-    c2: inf.c2, aEscriure: inf.aEscriure, aEsborrar: inf.aEsborrar, escrites: inf.escrites, d1: inf.d1, lichess: inf.lichess,
+    c2: inf.c2, club: inf.club, cobertura: inf.cobertura ? { ...inf.cobertura, detall: undefined } : undefined, aEscriure: inf.aEscriure, aEsborrar: inf.aEsborrar, escrites: inf.escrites, d1: inf.d1, lichess: inf.lichess,
     token: inf.tokenLichess && { token: !!inf.tokenLichess.token, rebutjat: !!inf.tokenLichess.rebutjat },
   }) || {};
 }
