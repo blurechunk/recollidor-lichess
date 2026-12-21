@@ -21,6 +21,7 @@ import { clientLichess } from "./lichess-client.mjs";
 import { filaCataleg } from "./comunitat-lib.mjs";
 import { nouAplegaTornejos, completaCataleg, desaTours } from "./cataleg-arxiu.mjs";
 import { d1 } from "./d1.mjs";
+import { preparaC2, provaMulti, llegeixEstatC2, nouRegistreC2, escriuC2 } from "./c2.mjs";
 
 const MODE = process.env.MODE === "escriu" ? "escriu" : "prova";
 const NOMES = !process.env.NOMES ? null : new Set(process.env.NOMES.split(/[ ,]+/).map(fideDe).filter(Boolean));
@@ -205,7 +206,24 @@ const nousEsp = new Set(), perFideIds = new Set();
 }
 const esPob = f => poblacio.has(f) || nousEsp.has(f);
 
-// 3. Segona passada: partides (amb jugades) on juga algú de la població
+// 3a. Fase C2 (21 des.): cada partida un sol cop a la D1 (taules pt/jp/jv; c2.mjs). Totes les partides de totes les
+// rondes, no només les del cens. Aquí es llegeix què hi ha a la D1; la segona passada hi compara cada partida.
+// C2=0 per saltar-ho. En mode prova, només es compta (no s'escriu res).
+const C2_ACTIU = process.env.C2 !== "0" && !!db;
+let c2 = null;
+if (C2_ACTIU) {
+  try {
+    let estat = new Map();
+    try { estat = await llegeixEstatC2(db, { log }); } catch (e) { if (!/no such table/i.test(String(e.message || e))) throw e; }
+    informe.c2 = { estatD1: estat.size, multi: await provaMulti(db) };
+    if (!informe.c2.multi) log("C2: la D1 no accepta diverses sentències en una crida: no s'escriurà res a les taules noves");
+    fs.mkdirSync("/tmp/lichess-c2", { recursive: true });
+    c2 = nouRegistreC2({ estat, fitxer: "/tmp/lichess-c2/partides.ndjson" });
+    log(`C2: ${estat.size} partides a la D1`);
+  } catch (e) { informe.c2 = { error: String(e.message || e).slice(0, 300) }; log("C2: error en llegir la D1: " + informe.c2.error); }
+}
+
+// 3. Segona passada: partides (amb jugades) on juga algú de la població (i, per a la C2, totes)
 const perJugador = new Map(), vistes = new Set();
 let guardades = 0, senseJugades = 0, repetides = 0, perNom = 0, perNomElo = 0, perFide = 0, deComunitat = 0;
 const mostraNom = [];
@@ -222,10 +240,12 @@ for (let i = 0; i < fonts.length; i++) {
     if (!wf) { wf = noms.resol(h.White, h.WhiteElo, d); if (wf === "elo") { wf = ""; perNomElo++; } else if (wf) { h.WhiteFideId = wf; if (esPob(wf)) { perNom++; if (perFideIds.has(wf)) perFide++; if (mostraNom.length < 40 && Math.random() < 0.002) mostraNom.push([h.White, wf, h.WhiteElo || "", h.BroadcastName || h.Event, d]); } } }
     if (!bf) { bf = noms.resol(h.Black, h.BlackElo, d); if (bf === "elo") { bf = ""; perNomElo++; } else if (bf) { h.BlackFideId = bf; if (esPob(bf)) { perNom++; if (perFideIds.has(bf)) perFide++; } } }
     const qui = [wf, bf].filter(f => f && esPob(f));
-    if (!qui.length) return;
-    if (!esComunitat) { const dd = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(data(h)); aplega.afegeix(h.BroadcastName || h.Event || "", rondaDe(h), dd ? `${dd[1]}-${dd[2]}-${dd[3]}` : ""); }
+    if (!qui.length && !c2) return;
+    if (!esComunitat && qui.length) { const dd = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(data(h)); aplega.afegeix(h.BroadcastName || h.Event || "", rondaDe(h), dd ? `${dd[1]}-${dd[2]}-${dd[3]}` : ""); }
     const g = partidaCompacta(h, mv);
-    if (!g) { senseJugades++; return; }
+    if (!g) { if (qui.length) senseJugades++; return; }
+    if (c2) c2.afegeix(g);
+    if (!qui.length) return;
     const cl = clauDup(g);
     if (vistes.has(cl)) { repetides++; return; }
     vistes.add(cl); guardades++; if (esComunitat) deComunitat++;
@@ -284,6 +304,21 @@ if (db) {
     informe.escrites = fetes; informe.resum = resum;
     log(`D1: ${fetes} files escrites, ${esborrar.length} esborrades`);
   }
+  // Fase C2: partides noves o canviades a pt/jp/jv (amb límit de temps; el que no s'escrigui surt la vegada següent)
+  if (c2) {
+    const esborrar = c2.tanca();
+    Object.assign(informe.c2, c2.st, { perEsborrar: esborrar.length });
+    const complet = !NOMES && process.env.COMUNITAT !== "0" && process.env.FORATS !== "0" && process.env.MES !== "0" && !!delMes && !(informe.mesEnCurs && informe.mesEnCurs.error);
+    log(`C2: ${c2.st.noves} noves, ${c2.st.canviades} canviades, ${c2.st.iguals} iguals, ${esborrar.length} per esborrar`);
+    if (MODE === "escriu" && informe.c2.multi) {
+      try {
+        await preparaC2(db);
+        const r = await escriuC2({ db, fitxer: "/tmp/lichess-c2/partides.ndjson", ts: TS, temps: (+process.env.C2_MINUTS || 75) * 60e3, log, esborrar, complet, total: informe.c2.estatD1 });
+        Object.assign(informe.c2, r);
+        log(`C2: ${r.escrites} partides escrites${r.tallat ? ` (temps esgotat: ${r.pendents} per a la propera execució)` : ""}, ${r.esborrades} esborrades${r.esborratsAjornats ? ` (${r.esborratsAjornats} ajornades)` : ""}, ${r.jugadors} jugadors posats al dia, ${r.crides} crides`);
+      } catch (e) { informe.c2.errorEscriu = String(e.message || e).slice(0, 300); log("C2: error en escriure: " + informe.c2.errorEscriu); }
+    }
+  }
   // Catàleg de retransmissions (taula «bc»): només les que han canviat des de l'última escriptura
   if (toursCataleg) {
     const fCat = "/tmp/lichess-comunitat/cataleg-d1.json";
@@ -332,7 +367,7 @@ function resumPublic(inf) {
     perNom: inf.perNom, perNomElo: inf.perNomElo, perFide: inf.perFide, deComunitat: inf.deComunitat, senseJugades: inf.senseJugades, repetides: inf.repetides,
     passada1b: sense(inf.passada1b, "candidatsTop"), fide: sense(inf.fide, "mostra"), comunitat: sense(inf.comunitat, "perCreador"),
     forats: inf.forats && sense(inf.forats, "fallats"), mesEnCurs: inf.mesEnCurs, catalegComplet: inf.catalegComplet, catalegD1: inf.catalegD1,
-    aEscriure: inf.aEscriure, aEsborrar: inf.aEsborrar, escrites: inf.escrites, d1: inf.d1, lichess: inf.lichess,
+    c2: inf.c2, aEscriure: inf.aEscriure, aEsborrar: inf.aEsborrar, escrites: inf.escrites, d1: inf.d1, lichess: inf.lichess,
     token: inf.tokenLichess && { token: !!inf.tokenLichess.token, rebutjat: !!inf.tokenLichess.rebutjat },
   }) || {};
 }

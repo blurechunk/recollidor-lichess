@@ -17,8 +17,11 @@ on:
         type: choice
         options: [prova, escriu, batec, token]
       saltar:
-        description: "«forats», «comunitat», «cataleg» (no es fan) i/o «fide» (sense crides; els resultats desats es fan servir)"
+        description: "«forats», «comunitat», «cataleg», «c2» (no es fan) i/o «fide» (sense crides; els resultats desats es fan servir)"
         default: ""
+      c2_minuts:
+        description: "minuts màxims per escriure les partides noves a les taules de la C2 (la resta, a la propera execució)"
+        default: "75"
 permissions:
   contents: read
 concurrency:
@@ -27,7 +30,7 @@ concurrency:
 jobs:
   lichess:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     env:
       MODE: ${{ github.event_name == 'schedule' && 'escriu' || inputs.mode }}
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -64,6 +67,8 @@ jobs:
           COMUNITAT: ${{ contains(inputs.saltar, 'comunitat') && '0' || '' }}
           CATALEG: ${{ contains(inputs.saltar, 'cataleg') && '0' || '' }}
           FIDE: ${{ contains(inputs.saltar, 'fide') && '0' || '' }}
+          C2: ${{ contains(inputs.saltar, 'c2') && '0' || '' }}
+          C2_MINUTS: ${{ inputs.c2_minuts || '75' }}
       # Un cop recuperada (i abans de desar la memòria, perquè la marca del traspàs no s'hi quedi), els trossos del traspàs
       # ja no calen a la D1
       - if: success() && env.MODE == 'escriu'

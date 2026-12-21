@@ -12,6 +12,7 @@ import { senyalEspanya } from "./comunitat-lib.mjs";
 import { rondesNoves, podaFetes, afegeixAFila, DIES_BATEC } from "./batec-lib.mjs";
 import { clientLichess } from "./lichess-client.mjs";
 import { d1 } from "./d1.mjs";
+import { escriuC2Batec } from "./c2.mjs";
 
 export const TEMPS_BATEC = 10 * 60e3;   // com a molt (la resta, al batec següent)
 export const MAX_RONDES = 150;          // rondes per batec
@@ -19,7 +20,7 @@ export const MAX_FITXES = 60;           // fitxes de tornejos (rondes de la comu
 
 const dia = ms => new Date(ms).toISOString().slice(0, 10);
 
-export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), temps = TEMPS_BATEC }) {
+export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), temps = TEMPS_BATEC, c2 = process.env.C2 !== "0" }) {
   const t0 = Date.now(), TS = Math.floor(ara / 1000);
   const st = { tornejos: 0, fitxes: 0, rondes: 0, rondesBaixades: 0, rondesFallades: 0, pendents: 0, partides: 0, ambJugador: 0, jugadors: 0, filesNoves: 0, files: 0, afegides: 0 };
   const r0 = await db.llegeix(["m:li:batec", "m:li:h"]);
@@ -51,7 +52,7 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
   const fetes = podaFetes(estat.fetes, ara);
   const noves = rondesNoves([...tours.values()], fetes, ara);
   st.rondes = noves.length;
-  const perJugador = new Map();
+  const perJugador = new Map(), totes = [];   // totes: per a la C2 (pt/jp/jv), també les dels jugadors de fora del cens
   for (const { ronda } of noves) {
     if (st.rondesBaixades + st.rondesFallades >= MAX_RONDES || Date.now() - t0 > temps) { st.pendents++; continue; }
     const pgn = await li.text(`https://lichess.org/api/broadcast/round/${ronda}.pgn`);
@@ -60,9 +61,10 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
     const p = pgnParser(({ h, mv }) => {
       st.partides++;
       const qui = [fideDe(h.WhiteFideId), fideDe(h.BlackFideId)].filter(f => f && pob(f));
-      if (!qui.length) return;
       const g = partidaCompacta(h, mv);
       if (!g) return;
+      totes.push(g);
+      if (!qui.length) return;
       st.ambJugador++;
       for (const f of new Set(qui)) { let l = perJugador.get(f); if (!l) perJugador.set(f, l = []); l.push(g); }
     });
@@ -84,6 +86,11 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
   }
   if (escriure.length) await db.escriu(escriure);
   st.files = escriure.length;
+  // Fase C2: totes les partides de les rondes noves a pt/jp/jv (sense tocar les que ja hi són)
+  if (c2 !== false) {
+    try { const r = await escriuC2Batec({ db, partides: totes, ts: TS }); st.c2 = r.senseTaules ? -1 : r.partides; st.c2Jugadors = r.jugadors || 0; }
+    catch (e) { st.c2Error = 1; log("batec: C2 " + String(e.message || e).slice(0, 160)); }
+  }
   st.segons = Math.round((Date.now() - t0) / 1000);
   await db.escriu([{ k: "m:li:batec", v: TS, d: empaqueta({ ts: TS, fetes, st, lichess: nomesXifres(li.salut()) }) }]);
   return st;
