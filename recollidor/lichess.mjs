@@ -3,7 +3,7 @@
 // Partides sense número FIDE: s'assignen pel nom (lichess-lib.mjs, nouMapaNoms; noms que no surten mai amb número:
 // llista de FIDE via Lichess, fide-noms.mjs; protecció de l'Elo per data, eloQuadra).
 //   MODE=prova   (per defecte) ho calcula tot i escriu un informe; no escriu res a D1
-//   MODE=escriu  escriu a D1 les files que han canviat (cal CF_API_TOKEN)
+//   MODE=escriu  escriu a D1 les files que han canviat (cal PORTA i la identificació de GitHub)
 //   NOMES=llista de números FIDE separats per comes → només aquestes files (per provar a poc a poc)
 // Corre en un repo PÚBLIC (fase C, 20 des.): al registre només hi van xifres (nomesXifres). L'informe sencer (noms de
 // tornejos, mostres, detalls) es desa a la D1 (m:li:informe) i el llegeix el workflow del repo privat. Les llavors del
@@ -20,7 +20,7 @@ import { recullMes } from "./mes-en-curs.mjs";
 import { clientLichess } from "./lichess-client.mjs";
 import { filaCataleg } from "./comunitat-lib.mjs";
 import { nouAplegaTornejos, completaCataleg, desaTours } from "./cataleg-arxiu.mjs";
-import { d1 } from "./d1.mjs";
+import { d1, teAcces } from "./d1.mjs";
 import { preparaC2, provaMulti, llegeixEstatC2, nouRegistreC2, escriuC2 } from "./c2.mjs";
 import { cobertura } from "./c2-lib.mjs";
 import { FONT_OFICIAL, FONT_COMUNITAT } from "./fonts-lib.mjs";
@@ -37,9 +37,8 @@ const log = (...a) => console.log(`[${Math.round((Date.now() - t0) / 1000)} s, $
 // Detalls amb noms (tornejos, creadors): no van al registre públic, sinó a l'informe de la D1 (DETALL=1 també els mostra)
 const detalls = [];
 const detall = (...a) => { const t = a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" "); if (detalls.length < 3000) detalls.push(t.slice(0, 300000)); if (process.env.DETALL === "1") log(...a); };
-const token = process.env.CF_API_TOKEN;
-const db = token ? d1(token) : null;
-if (MODE === "escriu" && !db) throw new Error("MODE=escriu sense CF_API_TOKEN");
+const db = teAcces() ? d1() : null;
+if (MODE === "escriu" && !db) throw new Error("MODE=escriu sense accés a la base (PORTA i identificació de GitHub)");
 
 // Llavors (a la D1, m:li:llavors = {cataleg: [ids], comunitat: [ids]}; les puja el workflow del repo privat). Sense D1
 // o sense la fila, els arxius locals si n'hi ha (proves); si no, cap.
@@ -374,7 +373,7 @@ if (db) {
     try { await db.escriu([{ k: "m:li:salut", v: TS, d: empaqueta(salut) }]); } catch (e) { log("D1: no s'ha pogut escriure la salut: " + e.message); }
   }
   informe.d1 = db.stats;
-} else log("sense CF_API_TOKEN: no es compara amb D1");
+} else log("sense accés a la base: no es compara amb D1");
 
 informe.lichess = li.salut();
 informe.minuts = Math.round((Date.now() - t0) / 6e3) / 10;

@@ -74,7 +74,7 @@ export async function esborra(db, { dir = DIR, log = console.log, forca = false 
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const ordre = process.argv[2];
-  const db = d1(process.env.CF_API_TOKEN);
+  const db = d1();
   if (ordre === "desa") await desa(db);
   else if (ordre === "recupera") await recupera(db);
   else if (ordre === "esborra") await esborra(db, { forca: process.argv[3] === "--forca" });

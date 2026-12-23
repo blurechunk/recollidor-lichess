@@ -1,7 +1,6 @@
-// Accés a la base D1 de l'índex de bases (Cloudflare) per l'API REST, amb el token CF_API_TOKEN.
+// Accés a la base D1 de l'índex de bases (Cloudflare) per la porta del Worker de la cerca (worker/worker.js, op=rec).
 // Taula: idx (k TEXT PRIMARY KEY, v INTEGER, d TEXT) WITHOUT ROWID (la crea el Worker; vegeu worker/worker.js).
 // El recol·lector només escriu files seves: «f<FIDE>:li», «m:li», «m:li:h»… Les dels entrenadors no les toca mai.
-// El compte de Cloudflare i la base D1 arriben com a secrets (CF_COMPTE, CF_D1): no són al codi (repo públic).
 import { dorm } from "./comu.mjs";
 
 // Claus que el recol·lector pot escriure o esborrar: les seves files de partides, l'estat, la salut, l'informe detallat
@@ -15,28 +14,46 @@ export const TAULA_BC = "CREATE TABLE IF NOT EXISTS bc (id TEXT PRIMARY KEY, v I
 export const INDEX_BC = "CREATE INDEX IF NOT EXISTS bc_v ON bc (v)";
 const COLS_BC = ["id", "v", "nom", "q", "d", "dl", "owner", "tier", "esp", "j"];
 
-export function d1(token, { fetchFn = fetch, compte = process.env.CF_COMPTE, base = process.env.CF_D1, espera = dorm } = {}) {
-  token = String(token || "").trim();
-  if (!token) throw new Error("falta CF_API_TOKEN");
-  compte = String(compte || "").trim(); base = String(base || "").trim();
-  if (!/^[0-9a-f]{32}$/.test(compte)) throw new Error("falta CF_COMPTE (identificador del compte de Cloudflare)");
-  if (!/^[0-9a-f-]{36}$/.test(base)) throw new Error("falta CF_D1 (identificador de la base D1)");
-  const url = `https://api.cloudflare.com/client/v4/accounts/${compte}/d1/database/${base}/query`;
-  const stats = { crides: 0, repeticions: 0 };
+// Porta: un servidor nostre que només té aquesta base (secret PORTA: la seva adreça). No hi ha cap token de Cloudflare: a cada
+// execució, GitHub signa un document que diu quin repo corre (OIDC, permís «id-token: write» del workflow), i la porta el comprova.
+// Val pocs minuts: es demana de nou quan s'acaba.
+const PUBLIC = "base-general";
+export const teAcces = (env = process.env) => !!(String(env.PORTA || "").trim() && env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN);
+export function d1({ fetchFn = fetch, env = process.env, espera = dorm, ara = Date.now } = {}) {
+  const porta = String(env.PORTA || "").trim();
+  if (!/^https:\/\/[a-z0-9.-]+\/?$/.test(porta)) throw new Error("falta PORTA (adreça de la porta de la base)");
+  if (!teAcces(env)) throw new Error("falta la identificació de GitHub (permís id-token: write del workflow)");
+  const url = porta.replace(/\/?$/, "/") + "?op=rec";
+  const stats = { crides: 0, repeticions: 0, identificacions: 0 };
+  let doc = "", fins = 0;
+  async function identificacio(nova) {
+    if (!nova && doc && ara() < fins - 60000) return doc;
+    const r = await fetchFn(env.ACTIONS_ID_TOKEN_REQUEST_URL + "&audience=" + PUBLIC, { headers: { Authorization: "Bearer " + env.ACTIONS_ID_TOKEN_REQUEST_TOKEN } });
+    const j = r.status === 200 ? await r.json().catch(() => null) : null;
+    if (!j || !j.value) throw new Error("GitHub no ha donat la identificació (HTTP " + r.status + ")");
+    doc = j.value; stats.identificacions++;
+    try { fins = JSON.parse(Buffer.from(doc.split(".")[1], "base64url").toString("utf8")).exp * 1000; } catch (e) { fins = ara() + 240000; }
+    return doc;
+  }
   async function query(sql, params = []) {
+    // Diverses sentències (c2-lib.mjs les separa amb «;» i un salt de línia): la porta les fa totes o cap
+    const cos = JSON.stringify({ sql: params.length ? [sql] : sql.split(";\n").filter(x => x.trim()), params });
+    let nova = false;
     for (let intent = 1; ; intent++) {
       stats.crides++;
-      let r, j;
+      let r = { status: 0 }, j = null, err = "";
       try {
-        r = await fetchFn(url, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ sql, params }) });
+        r = await fetchFn(url, { method: "POST", headers: { Authorization: "Bearer " + await identificacio(nova), "Content-Type": "application/json" }, body: cos });
+        nova = false;
         j = await r.json().catch(() => null);
-      } catch (e) { j = null; r = { status: 0 }; }
-      if (r.status === 200 && j && j.success) return j.result && j.result[0] ? j.result[0] : { results: [] };
-      const err = (j && j.errors && j.errors.map(e => e.message).join("; ")) || "HTTP " + r.status;
-      const reintent = r.status === 0 || r.status === 429 || r.status >= 500;
+      } catch (e) { r = { status: 0 }; err = e.message; }
+      if (r.status === 200 && j && j.ok) return { results: j.results || [] };
+      err = (j && j.error) || err || "HTTP " + r.status;
+      nova = r.status === 401;
+      const reintent = r.status === 0 || r.status === 429 || r.status >= 500 || (nova && intent < 3);
       if (!reintent || intent >= 6) throw new Error("D1: " + err);
       stats.repeticions++;
-      await espera(Math.min(60000, 2000 * 2 ** (intent - 1)));
+      await espera(nova ? 0 : Math.min(60000, 2000 * 2 ** (intent - 1)));
     }
   }
   // Llegeix files (com a molt 90 claus per consulta)

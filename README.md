@@ -10,7 +10,8 @@ d'un club d'escacs, sense ànim de lucre. Corre a GitHub Actions i desa el resul
 - **Ús respectuós de l'API**: una sola crida cada vegada, ritme i pressupost per tipus de crida, espera després de cada
   429 i cursor entre execucions (`recollidor/lichess-client.mjs`). El User-Agent porta el compte de Lichess de contacte.
 - **Registres**: només xifres (cap nom de jugador ni de torneig).
-- **Secrets**: `CF_API_TOKEN`, `CF_COMPTE`, `CF_D1` (Cloudflare D1) i `LICHESS_TOKEN` (permís `study:read`).
+- **Secrets**: `PORTA` (adreça de la porta de la base) i `LICHESS_TOKEN` (permís `study:read`). Cap clau de la base: la porta
+  comprova la identificació que GitHub signa per a cada execució (`id-token`).
 
 Aquest repo és una còpia publicada: el codi es manté en un altre lloc i aquí s'hi publica tal qual. No s'hi accepten
 canvis ni *pull requests*.

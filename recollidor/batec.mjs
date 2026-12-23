@@ -114,6 +114,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const li = clientLichess({ token: process.env.LICHESS_TOKEN, log, pressupost: { cerca: { crides: 0 } } });
   const tk = await li.comprovaToken();
   log("Lichess: " + (tk.token ? "amb token" : "SENSE token"));
-  const st = await batec({ db: d1(process.env.CF_API_TOKEN), li, ESP: espIds(), log });
+  const st = await batec({ db: d1(), li, ESP: espIds(), log });
   console.log("RESUM " + JSON.stringify(nomesXifres({ ...st, lichess: li.salut() }) || {}));
 }

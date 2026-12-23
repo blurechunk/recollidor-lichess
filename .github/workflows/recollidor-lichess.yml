@@ -1,7 +1,8 @@
 # Recol·lector de retransmissions de Lichess → base de dades (Cloudflare D1) d'una eina de preparació de partides d'un
 # club d'escacs. Fonts: arxius mensuals oficials (database.lichess.org) i retransmissions de la comunitat jugades a
 # Espanya, CC BY-SA 4.0. Una crida cada vegada, amb ritme i pressupost per tipus de crida (recollidor/lichess-client.mjs).
-# Al registre només hi van xifres. Secrets: CF_API_TOKEN, CF_COMPTE, CF_D1 (Cloudflare D1) i LICHESS_TOKEN.
+# Al registre només hi van xifres. Secrets: PORTA (adreça de la porta de la base) i LICHESS_TOKEN.
+# No hi ha cap clau de la base: la porta comprova la identificació que GitHub signa per a cada execució (id-token).
 # El llança un cron extern (workflow_dispatch): «escriu» dues nits per setmana i «batec» (curt, només les rondes acabades
 # des de l'últim batec) unes quantes vegades al dia. El cron d'aquí és de reserva (només la nit): si la lectura gran ja
 # està feta, no la repeteix (recollidor/ja-feta.mjs).
@@ -25,6 +26,7 @@ on:
         default: "75"
 permissions:
   contents: read
+  id-token: write
 concurrency:
   group: recollidor-lichess
   cancel-in-progress: false
@@ -34,9 +36,7 @@ jobs:
     timeout-minutes: 240
     env:
       MODE: ${{ github.event_name == 'schedule' && 'escriu' || inputs.mode }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      CF_COMPTE: ${{ secrets.CF_COMPTE }}
-      CF_D1: ${{ secrets.CF_D1 }}
+      PORTA: ${{ secrets.PORTA }}
       LICHESS_TOKEN: ${{ secrets.LICHESS_TOKEN }}
     steps:
       - uses: actions/checkout@v5
@@ -57,7 +57,7 @@ jobs:
             /tmp/lichess-comunitat
           key: lichess-arxius-${{ github.run_id }}
           restore-keys: lichess-arxius-
-      - name: Comprova els tokens
+      - name: Comprova els accessos
         run: node recollidor/verifica-token.mjs
       # Primera execució en aquest repo: la memòria del repo anterior, si l'hi han deixat a la D1
       - if: env.MODE != 'token' && env.MODE != 'batec' && steps.nit.outputs.saltar != '1'

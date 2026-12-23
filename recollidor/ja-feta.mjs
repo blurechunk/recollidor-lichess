@@ -24,7 +24,7 @@ export async function jaFeta(db, ara = Date.now()) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let salta = false;
-  try { salta = await jaFeta(d1(process.env.CF_API_TOKEN)); } catch (e) { /* sense base: es fa */ }
+  try { salta = await jaFeta(d1()); } catch (e) { /* sense base: es fa */ }
   console.log(salta ? "la lectura gran d'aquesta nit ja està feta: no es repeteix" : "cap lectura gran bona recent: es fa");
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `saltar=${salta ? 1 : 0}\n`);
 }

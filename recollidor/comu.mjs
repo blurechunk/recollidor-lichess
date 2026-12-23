@@ -1,6 +1,6 @@
 // Recol·lector (Fase 1 del pla del màxim de partides, claude/pla-maxim-partides.md): funcions comunes.
 // Corre a GitHub Actions (no al navegador). Només dades públiques; escriu a la base D1 de l'índex de bases
-// (Cloudflare) amb el token CF_API_TOKEN (secret del repo), en files pròpies que l'eina v56 no llegeix.
+// (Cloudflare) per la porta de d1.mjs, en files pròpies que l'eina v56 no llegeix.
 import fs from "node:fs";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
