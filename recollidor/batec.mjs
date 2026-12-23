@@ -13,6 +13,7 @@ import { rondesNoves, podaFetes, afegeixAFila, DIES_BATEC } from "./batec-lib.mj
 import { clientLichess } from "./lichess-client.mjs";
 import { d1 } from "./d1.mjs";
 import { escriuC2Batec } from "./c2.mjs";
+import { FONT_COMUNITAT } from "./fonts-lib.mjs";
 
 export const TEMPS_BATEC = 10 * 60e3;   // com a molt (la resta, al batec següent)
 export const MAX_RONDES = 150;          // rondes per batec
@@ -61,8 +62,10 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
   const fetes = podaFetes(estat.fetes, ara);
   const noves = rondesNoves([...tours.values()], fetes, ara);
   st.rondes = noves.length;
+  const deComunitat = new Set();   // etiqueta de font: les partides de les retransmissions no oficials
   const perJugador = new Map(), totes = [];   // totes: per a la C2 (pt/jp/jv), també les dels jugadors de fora del cens
-  for (const { ronda } of noves) {
+  for (const { ronda, tour } of noves) {
+    const oficial = !!(tours.get(tour) || {}).tier;
     if (st.rondesBaixades + st.rondesFallades >= MAX_RONDES || Date.now() - t0 > temps) { st.pendents++; continue; }
     const pgn = await li.text(`https://lichess.org/api/broadcast/round/${ronda}.pgn`);
     if (pgn == null || pgn._429) { st.rondesFallades++; continue; }   // es tornarà a provar al batec següent
@@ -72,7 +75,7 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
       const qui = [fideDe(h.WhiteFideId), fideDe(h.BlackFideId)].filter(f => f && pob(f));
       const g = partidaCompacta(h, mv);
       if (!g) return;
-      totes.push(g);
+      totes.push(g); if (!oficial) deComunitat.add(g);
       if (!qui.length) return;
       st.ambJugador++;
       for (const f of new Set(qui)) { let l = perJugador.get(f); if (!l) perJugador.set(f, l = []); l.push(g); }
@@ -97,7 +100,7 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
   st.files = escriure.length;
   // Fase C2: totes les partides de les rondes noves a pt/jp/jv (sense tocar les que ja hi són)
   if (c2 !== false) {
-    try { const r = await escriuC2Batec({ db, partides: totes, ts: TS }); st.c2 = r.senseTaules ? -1 : r.partides; st.c2Jugadors = r.jugadors || 0; }
+    try { const r = await escriuC2Batec({ db, partides: totes, ts: TS, fontDe: g => (deComunitat.has(g) ? FONT_COMUNITAT : "") }); st.c2 = r.senseTaules ? -1 : r.partides; st.c2Jugadors = r.jugadors || 0; }
     catch (e) { st.c2Error = 1; log("batec: C2 " + String(e.message || e).slice(0, 160)); }
   }
   st.segons = Math.round((Date.now() - t0) / 1000);

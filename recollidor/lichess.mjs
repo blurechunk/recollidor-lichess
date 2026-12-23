@@ -23,6 +23,8 @@ import { nouAplegaTornejos, completaCataleg, desaTours } from "./cataleg-arxiu.m
 import { d1 } from "./d1.mjs";
 import { preparaC2, provaMulti, llegeixEstatC2, nouRegistreC2, escriuC2 } from "./c2.mjs";
 import { cobertura } from "./c2-lib.mjs";
+import { FONT_OFICIAL, FONT_COMUNITAT } from "./fonts-lib.mjs";
+import { nitBona } from "./ja-feta.mjs";
 
 const MODE = process.env.MODE === "escriu" ? "escriu" : "prova";
 const NOMES = !process.env.NOMES ? null : new Set(process.env.NOMES.split(/[ ,]+/).map(fideDe).filter(Boolean));
@@ -230,12 +232,12 @@ const C2_ACTIU = process.env.C2 !== "0" && !!db;
 let c2 = null;
 if (C2_ACTIU) {
   try {
-    let estat = new Map();
-    try { estat = await llegeixEstatC2(db, { log }); } catch (e) { if (!/no such table/i.test(String(e.message || e))) throw e; }
+    let estat = new Map(); const estatF = new Map();
+    try { estat = await llegeixEstatC2(db, { log, estatF }); } catch (e) { if (!/no such table/i.test(String(e.message || e))) throw e; }
     informe.c2 = { estatD1: estat.size, multi: await provaMulti(db) };
     if (!informe.c2.multi) log("C2: la D1 no accepta diverses sentències en una crida: no s'escriurà res a les taules noves");
     fs.mkdirSync("/tmp/lichess-c2", { recursive: true });
-    c2 = nouRegistreC2({ estat, fitxer: "/tmp/lichess-c2/partides.ndjson" });
+    c2 = nouRegistreC2({ estat, estatF, fitxer: "/tmp/lichess-c2/partides.ndjson" });
     log(`C2: ${estat.size} partides a la D1`);
   } catch (e) { informe.c2 = { error: String(e.message || e).slice(0, 300) }; log("C2: error en llegir la D1: " + informe.c2.error); }
 }
@@ -261,7 +263,7 @@ for (let i = 0; i < fonts.length; i++) {
     if (!esComunitat && qui.length) { const dd = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(data(h)); aplega.afegeix(h.BroadcastName || h.Event || "", rondaDe(h), dd ? `${dd[1]}-${dd[2]}-${dd[3]}` : ""); }
     const g = partidaCompacta(h, mv);
     if (!g) { if (qui.length) senseJugades++; return; }
-    if (c2) c2.afegeix(g);
+    if (c2) c2.afegeix(g, esComunitat ? FONT_COMUNITAT : FONT_OFICIAL);
     if (!qui.length) return;
     const cl = clauDup(g);
     if (vistes.has(cl)) { repetides++; return; }
@@ -324,13 +326,13 @@ if (db) {
   // Fase C2: partides noves o canviades a pt/jp/jv (amb límit de temps; el que no s'escrigui surt la vegada següent)
   if (c2) {
     const esborrar = c2.tanca();
-    Object.assign(informe.c2, c2.st, { perEsborrar: esborrar.length });
+    Object.assign(informe.c2, c2.st, { perEsborrar: esborrar.length, fonts: { ...c2.fonts, perCanviar: c2.canvisFonts.length } });
     const complet = !NOMES && process.env.COMUNITAT !== "0" && process.env.FORATS !== "0" && process.env.MES !== "0" && !!delMes && !(informe.mesEnCurs && informe.mesEnCurs.error);
     log(`C2: ${c2.st.noves} noves, ${c2.st.canviades} canviades, ${c2.st.iguals} iguals, ${esborrar.length} per esborrar`);
     if (MODE === "escriu" && informe.c2.multi) {
       try {
         await preparaC2(db);
-        const r = await escriuC2({ db, fitxer: "/tmp/lichess-c2/partides.ndjson", ts: TS, temps: (+process.env.C2_MINUTS || 75) * 60e3, log, esborrar, complet, total: informe.c2.estatD1 });
+        const r = await escriuC2({ db, fitxer: "/tmp/lichess-c2/partides.ndjson", ts: TS, temps: (+process.env.C2_MINUTS || 75) * 60e3, log, esborrar, canvisFonts: c2.canvisFonts, complet, total: informe.c2.estatD1 });
         Object.assign(informe.c2, r);
         log(`C2: ${r.escrites} partides escrites${r.tallat ? ` (temps esgotat: ${r.pendents} per a la propera execució)` : ""}, ${r.esborrades} esborrades${r.esborratsAjornats ? ` (${r.esborratsAjornats} ajornades)` : ""}, ${r.jugadors} jugadors posats al dia, ${r.crides} crides`);
       } catch (e) { informe.c2.errorEscriu = String(e.message || e).slice(0, 300); log("C2: error en escriure: " + informe.c2.errorEscriu); }
@@ -368,7 +370,7 @@ if (db) {
   }
   // Salut de Lichess (crides, 429 i esperes per tipus; cursor de la cerca): la llegirà el Worker (m:li:salut)
   if (MODE === "escriu") {
-    const salut = { ts: TS, minuts: Math.round((Date.now() - t0) / 6e3) / 10, lichess: li.salut(), cerca: informe.comunitat && informe.comunitat.cerca, cataleg: informe.comunitat && informe.comunitat.cataleg };
+    const salut = { ts: TS, bona: !NOMES && nitBona(informe), minuts: Math.round((Date.now() - t0) / 6e3) / 10, lichess: li.salut(), cerca: informe.comunitat && informe.comunitat.cerca, cataleg: informe.comunitat && informe.comunitat.cataleg };
     try { await db.escriu([{ k: "m:li:salut", v: TS, d: empaqueta(salut) }]); } catch (e) { log("D1: no s'ha pogut escriure la salut: " + e.message); }
   }
   informe.d1 = db.stats;

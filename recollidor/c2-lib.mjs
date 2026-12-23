@@ -4,6 +4,7 @@
 //                               jugades = mateixa partida); s = signatura del contingut (si canvia, s'actualitza);
 //                               w/b = números FIDE (del PGN o posats pel nom); d = data (per ordenar); g = partida compacta
 //                               (JSON, el mateix format que les files f<FIDE>:li).
+//                               f = fonts on surt i a = quan va entrar (22 des.; vegeu fonts-lib.mjs)
 //   jp (j, p)                   jugador (número FIDE) → partida. Ara només números FIDE; més endavant, claus de nom.
 //   jv (j, v, n)                versió i nombre de partides de cada jugador: el Worker munta «f<FIDE>:li» amb aquesta
 //                               versió (l'eina no torna a baixar el que ja té).
@@ -12,7 +13,7 @@ import crypto from "node:crypto";
 import { clauDup } from "./lichess-lib.mjs";
 
 export const TAULES_C2 = [
-  "CREATE TABLE IF NOT EXISTS pt (id TEXT PRIMARY KEY, s TEXT NOT NULL, w TEXT, b TEXT, d TEXT, v INTEGER NOT NULL, g TEXT NOT NULL) WITHOUT ROWID",
+  "CREATE TABLE IF NOT EXISTS pt (id TEXT PRIMARY KEY, s TEXT NOT NULL, w TEXT, b TEXT, d TEXT, v INTEGER NOT NULL, g TEXT NOT NULL, f TEXT, a INTEGER) WITHOUT ROWID",
   "CREATE TABLE IF NOT EXISTS jp (j TEXT NOT NULL, p TEXT NOT NULL, PRIMARY KEY (j, p)) WITHOUT ROWID",
   "CREATE TABLE IF NOT EXISTS jv (j TEXT PRIMARY KEY, v INTEGER NOT NULL, n INTEGER NOT NULL) WITHOUT ROWID",
 ];
@@ -58,7 +59,7 @@ export function crides(entrades, ts, { maxSql = C2_MAX_SQL, maxPt = C2_MAX_PT, n
   const tanca = () => {
     if (!pt.length && !jpTreu.length) return;
     const sql = [];
-    if (pt.length) sql.push((nomesNoves ? "INSERT OR IGNORE" : "INSERT") + " INTO pt (id, s, w, b, d, v, g) VALUES " + pt.join(",")
+    if (pt.length) sql.push((nomesNoves ? "INSERT OR IGNORE" : "INSERT") + " INTO pt (id, s, w, b, d, v, g, f, a) VALUES " + pt.join(",")
       + (nomesNoves ? "" : " ON CONFLICT(id) DO UPDATE SET s = excluded.s, w = excluded.w, b = excluded.b, d = excluded.d, v = excluded.v, g = excluded.g"));
     if (jpPosa.length) sql.push("INSERT OR IGNORE INTO jp (j, p) VALUES " + jpPosa.join(","));
     if (jpTreu.length) sql.push("DELETE FROM jp WHERE (j, p) IN (VALUES " + jpTreu.join(",") + ")");
@@ -67,12 +68,27 @@ export function crides(entrades, ts, { maxSql = C2_MAX_SQL, maxPt = C2_MAX_PT, n
   };
   for (const e of entrades) {
     if (!ID_RE.test(e.id)) throw new Error("id de partida estrany: " + e.id);
-    const fila = tupla([e.id, e.s, e.g[2] || null, e.g[3] || null, String(e.g[7] || ""), ts, JSON.stringify(e.g)]);
+    const fila = tupla([e.id, e.s, e.g[2] || null, e.g[3] || null, String(e.g[7] || ""), ts, JSON.stringify(e.g), e.f || null, ts]);
     const posa = (e.posa || []).map(j => tupla([j, e.id])), treu = (e.treu || []).map(j => tupla([j, e.id]));
     const extra = fila.length + posa.reduce((s, x) => s + x.length + 1, 0) + treu.reduce((s, x) => s + x.length + 1, 0) + 400;
     if (fila.length + 400 > maxPt) throw new Error("partida massa llarga per a una crida: " + e.id);
     if (pt.length && (ptMida + fila.length > maxPt || mida + extra > maxSql)) tanca();
     pt.push(fila); ptMida += fila.length + 1; jpPosa.push(...posa); jpTreu.push(...treu); mida += extra;
+  }
+  tanca();
+  return out;
+}
+
+// Canviar les etiquetes de font: [{id, f}] → crides (agrupades per etiqueta: gairebé totes són la mateixa)
+export function cridesFonts(canvis, { maxSql = C2_MAX_SQL } = {}) {
+  const per = new Map(), out = [];
+  for (const { id, f } of canvis) { if (!ID_RE.test(id)) throw new Error("id de partida estrany: " + id); let l = per.get(f); if (!l) per.set(f, l = []); l.push(id); }
+  let sql = [], mida = 0, n = 0;
+  const tanca = () => { if (sql.length) out.push({ sql: sql.join(";\n"), n }); sql = []; mida = 0; n = 0; };
+  for (const [f, ids] of per) for (let i = 0; i < ids.length; i += 300) {
+    const tros = ids.slice(i, i + 300), s = `UPDATE pt SET f = ${lit(f)} WHERE id IN (${tros.map(lit).join(",")})`;
+    if (sql.length && mida + s.length + 2 > maxSql) tanca();
+    sql.push(s); mida += s.length + 2; n += tros.length;
   }
   tanca();
   return out;
