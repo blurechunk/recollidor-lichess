@@ -25,6 +25,7 @@ import { preparaC2, provaMulti, llegeixEstatC2, nouRegistreC2, escriuC2 } from "
 import { cobertura } from "./c2-lib.mjs";
 import { FONT_OFICIAL, FONT_COMUNITAT } from "./fonts-lib.mjs";
 import { nitBona } from "./ja-feta.mjs";
+import { desaRegistre, resumLichess } from "./registre.mjs";
 
 const MODE = process.env.MODE === "escriu" ? "escriu" : "prova";
 const NOMES = !process.env.NOMES ? null : new Set(process.env.NOMES.split(/[ ,]+/).map(fideDe).filter(Boolean));
@@ -371,6 +372,13 @@ if (db) {
   if (MODE === "escriu") {
     const salut = { ts: TS, bona: !NOMES && nitBona(informe), minuts: Math.round((Date.now() - t0) / 6e3) / 10, lichess: li.salut(), cerca: informe.comunitat && informe.comunitat.cerca, cataleg: informe.comunitat && informe.comunitat.cataleg };
     try { await db.escriu([{ k: "m:li:salut", v: TS, d: empaqueta(salut) }]); } catch (e) { log("D1: no s'ha pogut escriure la salut: " + e.message); }
+  }
+  // Registre de lectures (quadre de control)
+  if (MODE === "escriu") {
+    const c = informe.c2 || {}, no = c.tallat ? Math.max(0, (c.noves || 0) - (c.pendents || 0)) : c.noves || 0, cat = (informe.comunitat && informe.comunitat.cataleg) || {};
+    const err = c.error || c.errorEscriu ? "No s'han pogut desar les partides noves." : (informe.mesEnCurs && informe.mesEnCurs.error) ? "No s'ha pogut llegir el mes en curs." : "";
+    await desaRegistre({ db, ts: TS, log, fila: { t: "nit", s: Math.round((Date.now() - t0) / 1000), pa: informe.partides, no, ca: c.canviades || 0, es: c.esborrades || 0, pe: c.pendents || 0, ju: c.jugadors || 0,
+      cat: cat.tornejos || 0, catn: cat.nous || 0, ...(Number.isFinite(c.estatD1) ? { tot: c.estatD1 + no - (c.esborrades || 0) } : {}), li: resumLichess(li.salut()), ...(err ? { err } : {}) } });
   }
   informe.d1 = db.stats;
 } else log("sense accés a la base: no es compara amb D1");

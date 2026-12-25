@@ -14,6 +14,8 @@ import { clientLichess } from "./lichess-client.mjs";
 import { d1 } from "./d1.mjs";
 import { escriuC2Batec } from "./c2.mjs";
 import { FONT_COMUNITAT } from "./fonts-lib.mjs";
+import { idPartida } from "./c2-lib.mjs";
+import { desaRegistre, resumLichess, mesGrans } from "./registre.mjs";
 
 export const TEMPS_BATEC = 10 * 60e3;   // com a molt (la resta, al batec següent)
 export const MAX_RONDES = 150;          // rondes per batec
@@ -32,7 +34,7 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
 
   // 1. Tornejos: oficials recents (amb les rondes), actius de lichess.org/broadcast i de la comunitat amb senyal d'Espanya
   const tours = new Map();
-  const posa = (t, rounds) => { if (t && t.id) tours.set(t.id, { id: t.id, tier: t.tier || 0, esp: senyalEspanya(t), rounds: rounds || (tours.get(t.id) || {}).rounds || [] }); };
+  const posa = (t, rounds) => { if (t && t.id) tours.set(t.id, { id: t.id, nom: t.name || (tours.get(t.id) || {}).nom || "", tier: t.tier || 0, esp: senyalEspanya(t), rounds: rounds || (tours.get(t.id) || {}).rounds || [] }); };
   const ix = await li.ndjson("https://lichess.org/api/broadcast?nb=100");
   if (Array.isArray(ix)) for (const x of ix) posa(x.tour, x.rounds);
   const sense = new Set();   // tornejos sense rondes a la llista: cal la fitxa
@@ -63,6 +65,7 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
   const noves = rondesNoves([...tours.values()], fetes, ara);
   st.rondes = noves.length;
   const deComunitat = new Set();   // etiqueta de font: les partides de les retransmissions no oficials
+  const deTorneig = new Map();     // partida → torneig (registre de lectures)
   const perJugador = new Map(), totes = [];   // totes: per a la C2 (pt/jp/jv), també les dels jugadors de fora del cens
   for (const { ronda, tour } of noves) {
     const oficial = !!(tours.get(tour) || {}).tier;
@@ -75,7 +78,7 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
       const qui = [fideDe(h.WhiteFideId), fideDe(h.BlackFideId)].filter(f => f && pob(f));
       const g = partidaCompacta(h, mv);
       if (!g) return;
-      totes.push(g); if (!oficial) deComunitat.add(g);
+      totes.push(g); deTorneig.set(g, tour); if (!oficial) deComunitat.add(g);
       if (!qui.length) return;
       st.ambJugador++;
       for (const f of new Set(qui)) { let l = perJugador.get(f); if (!l) perJugador.set(f, l = []); l.push(g); }
@@ -98,13 +101,19 @@ export async function batec({ db, li, ESP, log = console.log, ara = Date.now(), 
   }
   if (escriure.length) await db.escriu(escriure);
   st.files = escriure.length;
+  let idsNoves = new Set();
   // Fase C2: totes les partides de les rondes noves a pt/jp/jv (sense tocar les que ja hi són)
   if (c2 !== false) {
-    try { const r = await escriuC2Batec({ db, partides: totes, ts: TS, fontDe: g => (deComunitat.has(g) ? FONT_COMUNITAT : "") }); st.c2 = r.senseTaules ? -1 : r.partides; st.c2Jugadors = r.jugadors || 0; }
+    try { const r = await escriuC2Batec({ db, partides: totes, ts: TS, fontDe: g => (deComunitat.has(g) ? FONT_COMUNITAT : "") }); st.c2 = r.senseTaules ? -1 : r.partides; st.c2Jugadors = r.jugadors || 0; if (!r.senseTaules) st.c2Noves = r.noves; idsNoves = r.idsNoves || idsNoves; }
     catch (e) { st.c2Error = 1; log("batec: C2 " + String(e.message || e).slice(0, 160)); }
   }
   st.segons = Math.round((Date.now() - t0) / 1000);
   await db.escriu([{ k: "m:li:batec", v: TS, d: empaqueta({ ts: TS, fetes, st, lichess: nomesXifres(li.salut()) }) }]);
+  const perTorneig = new Map(), comptades = new Set();
+  for (const [g, t] of deTorneig) { const id = idPartida(g); if (!idsNoves.has(id) || comptades.has(id)) continue; comptades.add(id); const n = (tours.get(t) || {}).nom || ""; perTorneig.set(n, (perTorneig.get(n) || 0) + 1); }
+  const lx = resumLichess(li.salut());
+  await desaRegistre({ db, ts: TS, log, fila: { t: "batec", s: st.segons, ro: st.rondesBaixades, fa: st.rondesFallades, pe: st.pendents, pa: st.partides, no: st.c2Noves || 0, ju: st.c2Jugadors || 0,
+    li: lx, to: mesGrans(perTorneig), nt: perTorneig.size, ...(st.c2Error ? { err: "No s'han pogut desar les partides noves." } : {}) } });
   return st;
 }
 

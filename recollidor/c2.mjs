@@ -114,11 +114,19 @@ export async function escriuC2Batec({ db, partides, ts, fontDe = () => FONT_OFIC
     const j = [g[2], g[3]].filter(f => /^\d+$/.test(String(f || ""))).map(String);
     entrades.push({ id, s: signatura(g), g, f: escriuFonts([[fontDe(g) || FONT_OFICIAL]]), treu: [], posa: [...new Set(j)] });
   }
-  const st = { partides: entrades.length, crides: 0, jugadors: 0 };
+  const st = { partides: entrades.length, crides: 0, jugadors: 0, noves: 0, idsNoves: new Set() };
   if (!entrades.length) return st;
   try { await db.query("SELECT 1 FROM jv LIMIT 1"); }
   catch (e) { if (/no such table/i.test(String(e.message || e))) return { ...st, senseTaules: true }; throw e; }
   await posaColumnes(db);
+  // Quines són noves de debò (per al registre de lectures): es mira abans d'escriure-les
+  const jaHi = new Set();
+  for (let i = 0; i < entrades.length; i += 90) {
+    const tros = entrades.slice(i, i + 90).map(e => e.id);
+    for (const x of (await db.query("SELECT id FROM pt WHERE id IN (" + tros.map(() => "?").join(",") + ")", tros)).results || []) jaHi.add(x.id);
+  }
+  for (const e of entrades) if (!jaHi.has(e.id)) st.idsNoves.add(e.id);
+  st.noves = st.idsNoves.size;
   const tocats = new Set();
   for (let i = 0; i < entrades.length; i += 150) {
     const tros = entrades.slice(i, i + 150);

@@ -5,8 +5,8 @@ import { dorm } from "./comu.mjs";
 
 // Claus que el recol·lector pot escriure o esborrar: les seves files de partides, l'estat, la salut, l'informe detallat
 // (m:li:informe; als registres públics només hi van xifres), les llavors (m:li:llavors, les puja el workflow privat) i
-// els trossos del traspàs de la memòria entre repos (m:li:tr:<n>, fase C)
-export const CLAU_PROPIA = /^(f\d+:li|m:li|m:li:h|m:li:salut|m:li:informe|m:li:llavors|m:li:batec|m:li:tr:\d{1,3})$/;
+// el registre de lectures (m:li:r:<hora>, registre.mjs), els trossos del traspàs de la memòria entre repos (m:li:tr:<n>, fase C)
+export const CLAU_PROPIA = /^(f\d+:li|m:li|m:li:h|m:li:salut|m:li:informe|m:li:llavors|m:li:batec|m:li:r:\d{10}|m:li:tr:\d{1,3})$/;
 // Catàleg de retransmissions de Lichess (18 des., peça 2 del pla «Lichess sense penjades»): taula pròpia «bc», una fila
 // per retransmissió. q = paraules del nom normalitzades (per a la cerca del Worker); j = JSON amb slug, grup i rondes.
 export const TAULA_BC = "CREATE TABLE IF NOT EXISTS bc (id TEXT PRIMARY KEY, v INTEGER, nom TEXT, q TEXT, d TEXT, dl TEXT, owner TEXT, tier INTEGER, esp INTEGER, j TEXT) WITHOUT ROWID";
